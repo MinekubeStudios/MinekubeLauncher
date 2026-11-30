@@ -46,7 +46,7 @@ Minekube brand (gold / orange / magenta on maroon). Built with **Tauri**
 | App icons | `apps/app/icons/*` regenerated (isometric Minekube cube) |
 | Modrinth logo assets | removed `wrench-rinth.png`, `modrinth_app.svg`; dropped the "Modrinth Wrench" instance icon |
 | CI | `.github/workflows/minekube-build.yml` is the only workflow: unsigned Windows `.exe` on `windows-latest`; a tag `vX.Y.Z` sets the version and publishes a GitHub release. The upstream Modrinth workflows were removed. |
-| Windows only | macOS and Linux packaging was removed for now (`icon.icns`, `apple.icon/`, `dmg/`, `Info.plist`, `App.entitlements`, `tauri.macos.conf.json`, the Linux `.desktop` template, and the macOS/Linux sections of `tauri.conf.json`; bundle target `nsis`). Platform code in Rust/TS is kept. To bring macOS back, regenerate `icons/icon.icns` (`pnpm tauri icon`) — `src/api/shortcuts/macos.rs` embeds it. |
+| Build target | The local scripts and GitHub Actions workflow build the Windows NSIS installer. macOS/Linux-specific code and resources remain in the source tree but are not included in the current release build. |
 | Trimmed | removed `apps/frontend` (the modrinth.com website) and `packages/blog/public` (blog images) — not needed to build the launcher |
 | Sidebar account | `apps/app-frontend/src/App.vue` + `components/ui/AccountsCard.vue`: the "Playing as" panel is always shown; a fresh install shows the bundled default head avatar with **Not logged in** instead of an empty sidebar |
 | Support section | `Settings → Support project` shows a single heart — the `❤Support project` heading — and the settings entry uses a helping-hands icon |
@@ -64,33 +64,35 @@ remote (see below).
 
 ### Option A — GitHub Actions (recommended, no local setup)
 
-1. Create a new GitHub repository and push this source to it.
-2. Go to the **Actions** tab → **"Minekube Launcher (Windows build)"** →
-   **Run workflow**.
+1. Push or fork this complete source tree to GitHub. The repository must
+   include `apps/app`, `apps/app-frontend`, `packages`, `scripts`, and the root
+   `Cargo.toml`.
+2. Go to **Actions** → **"Minekube Launcher (build)"** → **Run workflow**.
 3. When it finishes, download the **`Minekube-Launcher-windows-setup`**
    artifact from the run summary. Inside is the `*-setup.exe` installer.
 
-The installer is **unsigned**, so Windows SmartScreen will show a
+The installer is not Authenticode-signed, so Windows SmartScreen may show a
 "Windows protected your PC" warning on first run — click *More info → Run
-anyway*. Signing requires a code-signing certificate (see below).
+anyway*. Pushing a `vX.Y.Z` tag also publishes a GitHub release; that release
+path requires the updater-signing secrets described above.
 
 ### Option B — One-click on Windows (easiest local route)
 
-Unzip this archive and **double-click `build-windows.bat`**. On first run it
-auto-installs the required tools via `winget` (Rust, Git, Node, JDK 17, VS C++
-Build Tools, WebView2), then builds the installer and opens the output folder.
-First build takes ~15–25 min (downloads + compile). If it reports a tool is not
-on PATH, restart the PC once and run it again.
+Download the repository source from **Code → Download ZIP**, extract it into a
+new empty folder, then **double-click `build-windows.bat`**. On first run it
+installs the required tools via `winget` (Rust, Git, Node, JDK 17, Visual Studio
+C++ Build Tools, and WebView2), then builds the installer and opens the output
+folder. The first build takes about 15–25 minutes (downloads + compile). If a
+newly installed tool is not on `PATH`, restart the PC once and run the script
+again.
 
-The script first checks that the folder really contains the current sources. A
-ZIP that was unpacked earlier — or unpacked *next to* the new one, so
-`Launcher-main` exists several times — still builds an installer, but one with
-the bugs that were fixed in the meantime. The build then starts on a folder
-such as `…\Launcher\Launcher-main3\Launcher-main\`, i.e. three levels deep.
-In that case delete the old folders, unpack the fresh ZIP into an empty one and
-run the build there. The script now stops with a message instead of compiling
-a stale copy, and the version in *Settings* (`v1.2.2` for this fix) tells you
-which sources the running launcher came from.
+Before installing tools, the script checks the Cargo and pnpm workspaces,
+Tauri app, Vue frontend and its build scripts, Gradle wrapper, production
+environment file, and expected Rust import fixes. If anything is missing, it
+lists the path and stops. Download the full
+repository source ZIP—not just the build scripts or a release asset—and extract
+it into a new empty folder. The script prints the source version; the installed
+launcher's version is also shown in *Settings*.
 
 > If `winget` is missing, install **"App Installer"** from the Microsoft Store.
 
@@ -101,16 +103,16 @@ Prerequisites:
 - **Rust 1.95.0** (MSVC toolchain) — <https://rustup.rs>
 - **Git for Windows** — needed by pnpm to fetch the GitHub-hosted
   `highlightjs-mcfunction` dependency.
-- **Node 24.15.0** (see `.nvmrc`) + **pnpm** via `corepack enable`
+- **Node 24.15.0** (see `.nvmrc`) + **pnpm 10.33.2** (installed by the command below)
 - **JDK 17** (Temurin) — the build compiles bundled Java helpers via Gradle
 - **Visual Studio Build Tools** (C++ workload) and **WebView2 Runtime**
   (preinstalled on Windows 11)
 
 Then, from the repo root:
 
-```bash
+```powershell
 # 1) provide the backend environment (compile-time API URLs)
-cp packages/app-lib/.env.prod packages/app-lib/.env
+Copy-Item packages/app-lib/.env.prod packages/app-lib/.env -Force
 
 # 2) install JS dependencies (recent Node has no corepack, so use npm to get pnpm)
 npm install -g pnpm@10.33.2
@@ -125,21 +127,21 @@ The installer lands in
 
 ### Code signing (optional)
 
-To avoid the SmartScreen warning you need a code-signing certificate. The
-upstream signing setup (jsign + DigiCert ONE) lives in
-`apps/app/tauri-release.conf.json`; adapt it to your own certificate, or use any
-Authenticode signing tool on the produced `.exe`.
+To avoid the SmartScreen warning, use an Authenticode code-signing certificate.
+The current workflow signs Tauri updater artifacts when its updater key is set,
+but deliberately leaves the Windows installer unsigned. To Authenticode-sign
+builds, configure `bundle.windows.signCommand` in
+`apps/app/tauri-release.conf.json` for your signing provider and keep its
+credentials in GitHub Actions secrets, or sign the produced `.exe` with another
+Authenticode tool.
 
 ---
 
 ## Note on the build environment
 
-This fork was prepared in a Linux cloud sandbox that could not complete a full
-`pnpm install` (one dependency is served from `codeload.github.com`, which the
-sandbox proxy blocks) and cannot cross‑compile a Windows Tauri installer from
-Linux. The actual compile is therefore expected to happen on Windows or via the
-GitHub Actions workflow above, where GitHub is reachable. All rebranding source
-changes were verified for validity (JSON/YAML/SCSS/Vue structure).
+The NSIS installer targets Windows/MSVC and is not cross-compiled from Linux.
+Build it on Windows with the one-click script above, or run the GitHub Actions
+workflow on its `windows-latest` runner.
 
 ---
 
@@ -955,9 +957,9 @@ unpacked next to an existing `Launcher-main`.
 
 **Fixed**
 
-- `build-windows.bat` / `build-windows.ps1` refuse to build when the folder does
-  not contain the current sources (the project-detail files and both restored
-  imports) and say to unpack the fresh ZIP into an empty folder.
+- `build-windows.bat` / `build-windows.ps1` check the Cargo/pnpm workspaces,
+  Tauri app and frontend build inputs, Gradle wrapper, production environment,
+  and both expected Rust import fixes; they list missing paths and stop early.
 - The version is `1.2.2`. *Settings* shows it, so the running build can be told
   apart from an older 1.2.1 installation. The PowerShell script also prints the
   version of the sources it is about to build.

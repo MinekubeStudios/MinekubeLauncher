@@ -33,6 +33,17 @@ Minekube Launcher is an open-source desktop launcher for organizing and playing 
 
 Visit the [GitHub Releases page](https://github.com/MinekubeStudios/MinekubeLauncher/releases/latest) to check for the latest available build. Windows installer builds are the currently supported packaged release target. Download the installer from a release and follow its prompts to install.
 
+## 🧰 Build on Windows
+
+Download the repository source with **Code → Download ZIP** and extract it into
+a new folder. On Windows, double-click `build-windows.bat`; it installs the
+required build tools through `winget` and creates an unsigned NSIS installer in
+`target/release/bundle/nsis/`. If `winget` is unavailable, install **App
+Installer** from the Microsoft Store first. You can also build from **Actions →
+Minekube Launcher (build) → Run workflow** and download the installer artifact
+from the run summary. See [`MINEKUBE_LAUNCHER.md`](MINEKUBE_LAUNCHER.md#building-the-windows-installer)
+for manual setup and more detail.
+
 ## 🛠️ Technology
 
 - **Desktop shell:** Tauri
