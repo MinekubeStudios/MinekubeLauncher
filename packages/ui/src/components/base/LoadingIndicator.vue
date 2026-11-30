@@ -110,4 +110,20 @@
 		transform: translateX(80%);
 	}
 }
+
+@media (prefers-reduced-motion: reduce) {
+	.title::after {
+		content: '…';
+		animation: none;
+	}
+
+	.placeholder,
+	.placeholder::before {
+		animation: none;
+	}
+
+	.placeholder::before {
+		display: none;
+	}
+}
 </style>

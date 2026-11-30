@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { RadioButtonCheckedIcon, RadioButtonIcon } from '@modrinth/assets'
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
 
 import { useVIntl } from '#ui/composables/i18n'
 
@@ -57,7 +57,29 @@ function hintFor(option: string) {
 }
 
 const selected = computed(() => props.modelValue)
+const pressedOption = ref<string | null>(null)
 const previewOption = (option: string) => option || SPECIAL_BUTTON_STYLE_DEFAULT
+
+let pressTimer: ReturnType<typeof setTimeout> | undefined
+
+function selectOption(option: string) {
+	emit('update:modelValue', option)
+	pressedOption.value = option
+
+	if (pressTimer !== undefined) {
+		clearTimeout(pressTimer)
+	}
+	pressTimer = setTimeout(() => {
+		pressedOption.value = null
+		pressTimer = undefined
+	}, 640)
+}
+
+onBeforeUnmount(() => {
+	if (pressTimer !== undefined) {
+		clearTimeout(pressTimer)
+	}
+})
 </script>
 
 <template>
@@ -70,13 +92,15 @@ const previewOption = (option: string) => option || SPECIAL_BUTTON_STYLE_DEFAULT
 			:class="{ selected: selected === option }"
 			:data-special-preview="previewOption(option)"
 			:aria-pressed="selected === option"
-			@click="emit('update:modelValue', option)"
+			@click="selectOption(option)"
 		>
 			<span class="special-style-stage" aria-hidden="true">
-				<!-- A real Play button in the real style: what you see here is
-				     exactly what the launcher will render. Click it to feel the
-				     press pulse and the sparks before committing to the style. -->
-				<span class="mk-play-cta sb-preview-button">
+				<!-- A Play-button preview in the selected style. Clicking the card
+				     briefly flashes the preview before committing the choice. -->
+				<span
+					class="mk-play-cta sb-preview-button"
+					:class="{ 'sb-pressed': pressedOption === option }"
+				>
 					<svg viewBox="0 0 24 24" class="sb-preview-icon" fill="currentColor">
 						<path
 							d="M8 5.14v13.72a1 1 0 0 0 1.53.85l10.5-6.86a1 1 0 0 0 0-1.7L9.53 4.3A1 1 0 0 0 8 5.14z"
@@ -86,7 +110,10 @@ const previewOption = (option: string) => option || SPECIAL_BUTTON_STYLE_DEFAULT
 						formatMessage(appearanceSettingsMessages.specialButtonsPreview)
 					}}</span>
 				</span>
-				<span class="mk-play-icon sb-preview-orb">
+				<span
+					class="mk-play-icon sb-preview-orb"
+					:class="{ 'sb-pressed': pressedOption === option }"
+				>
 					<svg viewBox="0 0 24 24" fill="currentColor">
 						<path
 							d="M8 5.14v13.72a1 1 0 0 0 1.53.85l10.5-6.86a1 1 0 0 0 0-1.7L9.53 4.3A1 1 0 0 0 8 5.14z"
@@ -129,8 +156,10 @@ const previewOption = (option: string) => option || SPECIAL_BUTTON_STYLE_DEFAULT
 		box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
 		transform 220ms cubic-bezier(0.34, 1.26, 0.64, 1);
 
-	&:hover {
-		transform: translateY(-2px);
+	@media (hover: hover) and (pointer: fine) {
+		&:hover {
+			transform: translateY(-2px);
+		}
 	}
 
 	&.selected {
@@ -231,6 +260,40 @@ const previewOption = (option: string) => option || SPECIAL_BUTTON_STYLE_DEFAULT
 	.special-style-option,
 	.special-style-option:hover {
 		transform: none;
+		transition: none;
+	}
+}
+
+@media (forced-colors: active) {
+	.special-style-option {
+		color: ButtonText;
+		background: ButtonFace;
+		border-color: ButtonText;
+		box-shadow: none;
+	}
+
+	.special-style-option.selected {
+		border-color: Highlight;
+		outline: 1px solid Highlight;
+	}
+
+	.special-style-option:focus-visible {
+		outline: 2px solid Highlight;
+		outline-offset: 2px;
+	}
+
+	.special-style-stage {
+		background: Canvas;
+		border: 1px solid ButtonText;
+	}
+
+	.label-hint {
+		color: GrayText;
+		opacity: 1;
+	}
+
+	.radio {
+		color: Highlight;
 	}
 }
 </style>

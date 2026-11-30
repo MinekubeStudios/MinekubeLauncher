@@ -55,4 +55,10 @@ const percent = computed(() => props.progress / props.max)
 		transparent 100%
 	);
 }
+
+@media (prefers-reduced-motion: reduce) {
+	.progress-circle {
+		transition: none;
+	}
+}
 </style>

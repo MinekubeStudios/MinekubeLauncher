@@ -35,6 +35,14 @@ const DEFAULT_SELECTED_EXPORT_PATH_PREFIXES: &[&str] = &[
 ];
 const EXPORT_CANDIDATE_METADATA_CONCURRENCY: usize = 32;
 const EXPORT_COPY_BUFFER_SIZE: usize = 256 * 1024;
+const ALREADY_COMPRESSED_EXTENSIONS: &[&str] = &[
+    "7z", "aac", "apk", "avif", "br", "bz2", "cab", "crx", "docx",
+    "ear", "epub", "flac", "gif", "gz", "heic", "ipa", "jar", "jpeg",
+    "jpg", "m4a", "mkv", "mov", "mp3", "mp4", "nupkg", "odp", "ods",
+    "odt", "ogg", "opus", "png", "pptx", "rar", "svgz", "war",
+    "webm", "webp", "whl", "woff", "woff2", "xlsx", "xpi", "xz", "zip",
+    "zst",
+];
 const STANDARD_ZIP_FILE_SIZE_ERROR: &str = "Your modpack cannot be exported as it contains a file over the size limit of 4 GB";
 
 const NEVER_EXPORTABLE_PATH_PREFIXES: &[&str] = &[
@@ -778,15 +786,16 @@ where
     W: Write + Seek,
     F: FnMut(u64) -> crate::Result<()>,
 {
-    let options = SimpleFileOptions::default()
+    let metadata_options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated);
     let mut writer = ZipWriter::new(writer);
     writer
-        .add_directory(format!("{PRISM_GAME_DIRECTORY}/"), options)
+        .add_directory(format!("{PRISM_GAME_DIRECTORY}/"), metadata_options)
         .map_err(std::io::Error::from)?;
     let mut buffer = vec![0_u8; EXPORT_COPY_BUFFER_SIZE];
 
     for (path, relative_path, _) in export_files {
+        let options = export_file_options(&relative_path);
         writer
             .start_file(relative_path, options)
             .map_err(std::io::Error::from)?;
@@ -806,7 +815,7 @@ where
 
     for (relative_path, data) in metadata_files {
         writer
-            .start_file(relative_path, options)
+            .start_file(relative_path, metadata_options)
             .map_err(std::io::Error::from)?;
         writer.write_all(&data)?;
         emit_progress(data.len() as u64)?;
@@ -816,6 +825,27 @@ where
     emit_progress(1)?;
 
     Ok(())
+}
+
+fn export_file_compression_method(path: &str) -> CompressionMethod {
+    let path = Path::new(path.strip_suffix(".disabled").unwrap_or(path));
+    let extension = path
+        .extension()
+        .and_then(|extension| extension.to_str());
+    if extension.is_some_and(|extension| {
+        ALREADY_COMPRESSED_EXTENSIONS
+            .iter()
+            .any(|candidate| extension.eq_ignore_ascii_case(candidate))
+    }) {
+        CompressionMethod::Stored
+    } else {
+        CompressionMethod::Deflated
+    }
+}
+
+fn export_file_options(path: &str) -> SimpleFileOptions {
+    SimpleFileOptions::default()
+        .compression_method(export_file_compression_method(path))
 }
 
 fn ensure_standard_zip_file_size(size: u64) -> crate::Result<()> {
@@ -839,15 +869,17 @@ where
     W: Write + Seek,
     F: FnMut(u64) -> crate::Result<()>,
 {
-    let options = SimpleFileOptions::default()
+    let metadata_options = SimpleFileOptions::default()
         .compression_method(CompressionMethod::Deflated);
     let mut writer = ZipWriter::new(writer);
     let mut buffer = vec![0_u8; EXPORT_COPY_BUFFER_SIZE];
 
     for (content, relative_path, _) in override_files {
         let path = content.path();
+        let archive_path = format!("overrides/{relative_path}");
+        let options = export_file_options(&archive_path);
         writer
-            .start_file(format!("overrides/{relative_path}"), options)
+            .start_file(archive_path, options)
             .map_err(std::io::Error::from)?;
         let mut source = std::fs::File::open(path)
             .map_err(|error| IOError::with_path(error, path))?;
@@ -864,7 +896,7 @@ where
     }
 
     writer
-        .start_file("modrinth.index.json", options)
+        .start_file("modrinth.index.json", metadata_options)
         .map_err(std::io::Error::from)?;
     writer.write_all(packfile_data)?;
     writer.finish().map_err(std::io::Error::from)?;
@@ -882,15 +914,15 @@ where
     W: Write + Seek,
     F: FnMut(u64) -> crate::Result<()>,
 {
-    let options = SimpleFileOptions::default()
-        .compression_method(CompressionMethod::Deflated);
     let mut writer = ZipWriter::new(writer);
     let mut buffer = vec![0_u8; EXPORT_COPY_BUFFER_SIZE];
 
     for (content, relative_path, _) in export_files {
         let path = content.path();
+        let archive_path = relative_path.as_str();
+        let options = export_file_options(archive_path);
         writer
-            .start_file(relative_path.as_str(), options)
+            .start_file(archive_path, options)
             .map_err(std::io::Error::from)?;
         let mut source = std::fs::File::open(path)
             .map_err(|error| IOError::with_path(error, path))?;
@@ -1084,7 +1116,7 @@ async fn export_content(
                 if file.missing
                     || !state
                         .content_store
-                        .instance_file_matches(
+                        .instance_file_matches_cached(
                             path,
                             &stored_file.metadata.sha512,
                         )
@@ -1304,5 +1336,55 @@ mod tests {
             .unwrap();
         let mut archive = zip::ZipArchive::new(bytes).unwrap();
         assert!(archive.by_name(".minecraft/").unwrap().is_dir());
+    }
+
+    #[test]
+    fn zip_export_stores_precompressed_files_and_deflates_text_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let jar_path = directory.path().join("mod.jar");
+        let config_path = directory.path().join("config.json");
+        std::fs::write(&jar_path, b"jar content").unwrap();
+        std::fs::write(&config_path, b"{\"enabled\":true}").unwrap();
+
+        let export_files = vec![
+            (
+                ReadableContent::Local(jar_path.clone()),
+                SafeRelativeUtf8UnixPathBuf::try_from(
+                    "mods/example.JAR".to_string(),
+                )
+                .unwrap(),
+                std::fs::metadata(jar_path).unwrap().len(),
+            ),
+            (
+                ReadableContent::Local(config_path.clone()),
+                SafeRelativeUtf8UnixPathBuf::try_from(
+                    "config/example.json".to_string(),
+                )
+                .unwrap(),
+                std::fs::metadata(config_path).unwrap().len(),
+            ),
+        ];
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        write_zip_archive(&mut bytes, export_files, |_| Ok(())).unwrap();
+
+        let mut archive = zip::ZipArchive::new(bytes).unwrap();
+        assert_eq!(
+            archive
+                .by_name("mods/example.JAR")
+                .unwrap()
+                .compression(),
+            CompressionMethod::Stored,
+        );
+        assert_eq!(
+            archive
+                .by_name("config/example.json")
+                .unwrap()
+                .compression(),
+            CompressionMethod::Deflated,
+        );
+        assert_eq!(
+            export_file_compression_method("mods/paused-mod.jar.disabled"),
+            CompressionMethod::Stored,
+        );
     }
 }

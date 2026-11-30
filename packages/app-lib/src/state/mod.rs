@@ -3,7 +3,9 @@ use crate::util::fetch::{FetchSemaphore, IoSemaphore};
 use dashmap::DashMap;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use tokio::sync::{Mutex, MutexGuard, OnceCell, OwnedMutexGuard, Semaphore};
+use tokio::sync::{
+    Mutex, MutexGuard, Notify, OnceCell, OwnedMutexGuard, Semaphore,
+};
 
 use crate::state::instances::watcher::FileWatcher;
 use sqlx::SqlitePool;
@@ -69,8 +71,25 @@ pub mod attached_world_data;
 // Global state
 // RwLock on state only has concurrent reads, except for config dir change which takes control of the State
 static LAUNCHER_STATE: OnceCell<Arc<State>> = OnceCell::const_new();
+static STATE_INITIALIZED: Notify = Notify::const_new();
 static STATE_STARTUP_LOCK: Mutex<()> = Mutex::const_new(());
 const MAX_CONCURRENT_INSTALL_JOBS: usize = 3;
+
+async fn wait_for_initialized<T: Clone>(
+    cell: &OnceCell<T>,
+    initialized: &Notify,
+) -> T {
+    loop {
+        let notified = initialized.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if let Some(value) = cell.get() {
+            return value.clone();
+        }
+        notified.await;
+    }
+}
+
 pub struct State {
     startup_complete: AtomicBool,
     /// Information on the location of files used in the launcher
@@ -174,6 +193,7 @@ impl State {
         let state = LAUNCHER_STATE
             .get_or_try_init(move || Self::initialize_state(app_identifier))
             .await?;
+        STATE_INITIALIZED.notify_waiters();
 
         if state
             .startup_complete
@@ -279,18 +299,7 @@ impl State {
 
     /// Get the current launcher state, waiting for initialization.
     pub async fn get() -> crate::Result<Arc<Self>> {
-        if !LAUNCHER_STATE.initialized() {
-            tracing::error!(
-                "Attempted to get state before it is initialized - this should never happen!"
-            );
-            while !LAUNCHER_STATE.initialized() {
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-            }
-        }
-
-        Ok(Arc::clone(
-            LAUNCHER_STATE.get().expect("State is not initialized!"),
-        ))
+        Ok(wait_for_initialized(&LAUNCHER_STATE, &STATE_INITIALIZED).await)
     }
 
     pub fn initialized() -> bool {
@@ -388,5 +397,27 @@ impl State {
             file_watcher,
             // app_identifier,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn state_waiters_are_woken_when_initialization_finishes() {
+        let cell = Arc::new(OnceCell::new());
+        let initialized = Arc::new(Notify::new());
+        let waiter_cell = Arc::clone(&cell);
+        let waiter_signal = Arc::clone(&initialized);
+        let waiter = tokio::spawn(async move {
+            wait_for_initialized(&waiter_cell, &waiter_signal).await
+        });
+
+        tokio::task::yield_now().await;
+        cell.set(42).unwrap();
+        initialized.notify_waiters();
+
+        assert_eq!(waiter.await.unwrap(), 42);
     }
 }

@@ -175,24 +175,26 @@
 	}
 
 	// --- Hover -------------------------------------------------------
-	&:hover:not(:disabled):not([aria-disabled='true']) {
-		--sb-lift: -3px;
-		--sb-scale: 1.035;
+	@media (hover: hover) and (pointer: fine) {
+		&:hover:not(:disabled):not([aria-disabled='true']) {
+			--sb-lift: -3px;
+			--sb-scale: 1.035;
 
-		background-position:
-			0 0,
-			var(--sb-lines-pos-hover, var(--sb-lines-pos, 0 0)) !important;
-		border-color: var(--sb-border-hover, var(--sb-border, transparent)) !important;
-		box-shadow: var(--sb-shadow-hover, var(--sb-shadow, none)) !important;
-		filter: var(--sb-filter-hover, brightness(1.08) saturate(1.16));
-		color: var(--sb-fg-hover, var(--sb-fg, var(--mk-cta-ink))) !important;
+			background-position:
+				0 0,
+				var(--sb-lines-pos-hover, var(--sb-lines-pos, 0 0)) !important;
+			border-color: var(--sb-border-hover, var(--sb-border, transparent)) !important;
+			box-shadow: var(--sb-shadow-hover, var(--sb-shadow, none)) !important;
+			filter: var(--sb-filter-hover, brightness(1.08) saturate(1.16));
+			color: var(--sb-fg-hover, var(--sb-fg, var(--mk-cta-ink))) !important;
 
-		&::after {
-			opacity: var(--sb-specular-o, 0.9);
-		}
+			&::after {
+				opacity: var(--sb-specular-o, 0.9);
+			}
 
-		& > svg {
-			transform: translateX(2px) scale(1.06);
+			& > svg {
+				transform: translateX(2px) scale(1.06);
+			}
 		}
 	}
 
@@ -225,8 +227,7 @@
 		transform: none !important;
 	}
 
-	// The click pulse. A single class toggle, transparently reverted by
-	// the runtime after the flash finishes.
+	// Optional post-click pulse, active while a consumer holds this class.
 	&.sb-pressed {
 		animation: sb-press-flash 640ms var(--mk-ease-out, ease-out) !important;
 	}
@@ -275,10 +276,12 @@
 			display: none;
 		}
 
-		&:hover:not(:disabled):not([aria-disabled='true']) {
-			filter: var(--sb-half-filter-hover, brightness(1.1) saturate(1.1));
-			transform: none;
-			box-shadow: none !important;
+		@media (hover: hover) and (pointer: fine) {
+			&:hover:not(:disabled):not([aria-disabled='true']) {
+				filter: var(--sb-half-filter-hover, brightness(1.1) saturate(1.1));
+				transform: none;
+				box-shadow: none !important;
+			}
 		}
 	}
 }
@@ -324,14 +327,16 @@
 		pointer-events: none;
 	}
 
-	&:hover:not(:disabled):not([aria-disabled='true']) {
-		transform: translateY(-2px) scale(1.07);
-		box-shadow: var(
-			--sb-icon-shadow-hover,
-			var(--sb-shadow-hover, var(--sb-shadow, none))
-		) !important;
-		filter: var(--sb-filter-hover, brightness(1.1) saturate(1.15));
-		z-index: 5;
+	@media (hover: hover) and (pointer: fine) {
+		&:hover:not(:disabled):not([aria-disabled='true']) {
+			transform: translateY(-2px) scale(1.07);
+			box-shadow: var(
+				--sb-icon-shadow-hover,
+				var(--sb-shadow-hover, var(--sb-shadow, none))
+			) !important;
+			filter: var(--sb-filter-hover, brightness(1.1) saturate(1.15));
+			z-index: 5;
+		}
 	}
 
 	&:active:not(:disabled):not([aria-disabled='true']) {
@@ -1093,11 +1098,13 @@
 
 // The hairline that grows along the bottom edge on hover. Expressed as
 // a size change on an already-composited surface, so it stays cheap.
-.mk-play-cta,
-.welcome-create-button {
-	&:hover:not(:disabled):not([aria-disabled='true']) {
-		background-size:
-			var(--sb-surface-size, 100% 100%), var(--sb-lines-size-hover, var(--sb-lines-size, auto)) !important;
+@media (hover: hover) and (pointer: fine) {
+	.mk-play-cta,
+	.welcome-create-button {
+		&:hover:not(:disabled):not([aria-disabled='true']) {
+			background-size:
+				var(--sb-surface-size, 100% 100%), var(--sb-lines-size-hover, var(--sb-lines-size, auto)) !important;
+		}
 	}
 }
 
@@ -1441,35 +1448,108 @@
 // =====================================================================
 //  Reduced motion / animations disabled
 // =====================================================================
-@media (prefers-reduced-motion: reduce) {
+@mixin disable-special-button-motion {
+	.sb-canvas {
+		transition: none !important;
+	}
+
 	.mk-play-cta,
 	.mk-stop-cta,
-	.welcome-create-button,
-	.mk-play-icon,
-	.mk-stop-icon {
+	.welcome-create-button {
 		animation: none !important;
+		transition: none !important;
 
 		&::before,
 		&::after {
 			animation: none !important;
+			transition: none !important;
 		}
 
-		&:hover:not(:disabled):not([aria-disabled='true']) {
-			--sb-lift: -1px;
+		& > svg {
+			transition: none !important;
+		}
+
+		&:hover:not(:disabled):not([aria-disabled='true']),
+		&:active:not(:disabled):not([aria-disabled='true']) {
+			--sb-lift: 0;
 			--sb-scale: 1;
+		}
+
+		&.sb-pressed {
+			animation: none !important;
+		}
+	}
+
+	.mk-play-icon,
+	.mk-stop-icon {
+		transition: none !important;
+
+		&::before,
+		&::after {
+			animation: none !important;
+			transition: none !important;
+		}
+
+		& > svg {
+			transition: none !important;
+		}
+
+		&:hover:not(:disabled):not([aria-disabled='true']),
+		&:active:not(:disabled):not([aria-disabled='true']) {
+			transform: none !important;
+		}
+
+		&.sb-pressed {
+			animation: none !important;
 		}
 	}
 }
 
+@media (prefers-reduced-motion: reduce) {
+	@include disable-special-button-motion;
+}
+
 html.no-animations {
+	@include disable-special-button-motion;
+}
+
+@media (forced-colors: active) {
 	.mk-play-cta,
 	.mk-stop-cta,
 	.welcome-create-button,
 	.mk-play-icon,
 	.mk-stop-icon {
+		forced-color-adjust: auto;
+		color: ButtonText !important;
+		background: ButtonFace !important;
+		border-color: ButtonText !important;
+		box-shadow: none !important;
+		filter: none !important;
+		text-shadow: none !important;
+
+		&:hover:not(:disabled):not([aria-disabled='true']),
+		&:active:not(:disabled):not([aria-disabled='true']) {
+			color: ButtonText !important;
+			background: ButtonFace !important;
+			border-color: ButtonText !important;
+			box-shadow: none !important;
+			filter: none !important;
+		}
+
 		&::before,
 		&::after {
-			animation: none !important;
+			display: none !important;
+		}
+
+		&:focus-visible {
+			outline: 2px solid Highlight !important;
+			outline-offset: 3px;
+			box-shadow: none !important;
+		}
+
+		& > svg {
+			color: ButtonText !important;
+			filter: none !important;
 		}
 	}
 }

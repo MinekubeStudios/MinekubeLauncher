@@ -184,6 +184,23 @@ impl ContentStore {
             == InstanceFileStatus::Healthy)
     }
 
+    pub(crate) async fn instance_file_matches_cached(
+        &self,
+        path: &Path,
+        sha512: &str,
+    ) -> crate::Result<bool> {
+        let content = match symlink_metadata_if_exists(path).await? {
+            None => InstancePathContent::Missing,
+            Some(metadata) if metadata.is_file() => {
+                InstancePathContent::File(
+                    self.verified_files.hash_file(path).await?,
+                )
+            }
+            Some(_) => InstancePathContent::Conflict,
+        };
+        Ok(content.status(sha512) == InstanceFileStatus::Healthy)
+    }
+
     pub(in crate::state::content_store) async fn check_instance_path(
         &self,
         path: &Path,
