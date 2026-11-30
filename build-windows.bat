@@ -11,21 +11,50 @@ cd /d "%~dp0"
 title Minekube Launcher - build
 
 REM ------------------------------------------------------------
-REM  Kontrola, ze se nekompiluje stara rozbalena kopie zdrojaku.
-REM  Kdyz nekdo rozbali starsi ZIP a novy jen polozi vedle nej,
-REM  build "projde", ale vysledny launcher ma stare chyby.
+REM  Check that this is a complete source checkout before setup.
+REM  Without the Tauri app, frontend, and Rust workspace there
+REM  is no launcher to build.
 REM ------------------------------------------------------------
-set "STALE="
-if not exist "apps\app-frontend\src\pages\project\project-request.mjs" set "STALE=1"
-if not exist "apps\app-frontend\src\pages\project\project-request.test.mjs" set "STALE=1"
-findstr /C:"use crate::state::TunnelSocket;" "packages\app-lib\src\state\friends.rs" >nul 2>&1 || set "STALE=1"
-findstr /C:"use crate::event::ProcessPayloadType;" "packages\app-lib\src\state\process.rs" >nul 2>&1 || set "STALE=1"
-if defined STALE (
+set "MISSING="
+if not exist "Cargo.toml" set "MISSING=1"
+if not exist "package.json" set "MISSING=1"
+if not exist ".nvmrc" set "MISSING=1"
+if not exist ".npmrc" set "MISSING=1"
+if not exist "pnpm-workspace.yaml" set "MISSING=1"
+if not exist "pnpm-lock.yaml" set "MISSING=1"
+if not exist "turbo.jsonc" set "MISSING=1"
+if not exist "rust-toolchain.toml" set "MISSING=1"
+if not exist ".cargo\config.toml" set "MISSING=1"
+if not exist "apps\app\package.json" set "MISSING=1"
+if not exist "apps\app\.cargo\config.toml" set "MISSING=1"
+if not exist "apps\app\Cargo.toml" set "MISSING=1"
+if not exist "apps\app\build.rs" set "MISSING=1"
+if not exist "apps\app\tauri.conf.json" set "MISSING=1"
+if not exist "apps\app\src\main.rs" set "MISSING=1"
+if not exist "apps\app\icons\icon.ico" set "MISSING=1"
+if not exist "apps\app\nsis\hooks.nsi" set "MISSING=1"
+if not exist "apps\app-frontend\package.json" set "MISSING=1"
+if not exist "apps\app-frontend\index.html" set "MISSING=1"
+if not exist "apps\app-frontend\vite.config.ts" set "MISSING=1"
+if not exist "apps\app-frontend\src\App.vue" set "MISSING=1"
+if not exist "scripts\run.mjs" set "MISSING=1"
+if not exist "scripts\coverage-i18n.ts" set "MISSING=1"
+if not exist "scripts\i18n-icu-contract.ts" set "MISSING=1"
+if not exist "packages\app-lib\build.rs" set "MISSING=1"
+if not exist "packages\app-lib\.env.prod" set "MISSING=1"
+if not exist "packages\app-lib\java\gradlew.bat" set "MISSING=1"
+if not exist "packages\app-lib\java\gradle\wrapper\gradle-wrapper.jar" set "MISSING=1"
+if not exist "packages\app-lib\java\gradle\wrapper\gradle-wrapper.properties" set "MISSING=1"
+if not exist "packages\app-lib\src\state\friends.rs" set "MISSING=1"
+if not exist "packages\app-lib\src\state\process.rs" set "MISSING=1"
+findstr /C:"use crate::state::TunnelSocket;" "packages\app-lib\src\state\friends.rs" >nul 2>&1 || set "MISSING=1"
+findstr /C:"use crate::event::ProcessPayloadType;" "packages\app-lib\src\state\process.rs" >nul 2>&1 || set "MISSING=1"
+if defined MISSING (
   echo.
-  echo Tahle slozka neobsahuje aktualni zdrojaky - build by z ni vysel se starymi chybami.
+  echo Neuplne zdrojove soubory Minekube Launcheru - build nelze spustit.
   echo.
-  echo Stahni znovu ZIP z vetve main, rozbal ho do NOVE prazdne slozky
-  echo a spust tam build-windows.bat. Stare rozbalene kopie mazej.
+  echo Stahni cely zdrojovy ZIP z GitHubu (nejen build skripty)
+  echo a rozbal ho do NOVE prazdne slozky. Pak spust build-windows.bat.
   pause & exit /b 1
 )
 
@@ -56,15 +85,17 @@ if defined JAVA_HOME set "PATH=%JAVA_HOME%\bin;%PATH%"
 where cargo >nul 2>&1 || (echo Rust/cargo neni na PATH. Restartuj pocitac a spust skript znovu. & pause & exit /b 1)
 where git   >nul 2>&1 || (echo Git neni na PATH. Nainstaluj Git for Windows nebo restartuj pocitac a spust skript znovu. & pause & exit /b 1)
 where node  >nul 2>&1 || (echo Node.js neni na PATH. Restartuj pocitac a spust skript znovu. & pause & exit /b 1)
+where java  >nul 2>&1 || (echo JDK 17 neni na PATH. Zkontroluj instalaci Temurin 17 a spust skript znovu. & pause & exit /b 1)
 
 echo   cargo: & cargo --version
 echo   git:   & git --version
 echo   node:  & node --version
-if defined JAVA_HOME (echo   java:  %JAVA_HOME%) else (echo   POZOR: JDK 17 nenalezeno - build muze selhat.)
+if defined JAVA_HOME (echo   java:  %JAVA_HOME%) else (echo   java:  using executable found on PATH)
 
 echo.
 echo === [4/6] Priprava prostredi (.env) a pnpm ===
 copy /y "packages\app-lib\.env.prod" "packages\app-lib\.env" >nul
+set "SQLX_OFFLINE=true"
 REM pnpm via npm (recent Node no longer bundles corepack)
 set "PATH=%APPDATA%\npm;%PATH%"
 where pnpm >nul 2>&1 || call npm install -g pnpm@10.33.2

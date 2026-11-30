@@ -21,12 +21,22 @@ on:
   pull_request:
     paths:
       - .github/workflows/minekube-build.yml
+      - build-windows.bat
+      - build-windows.ps1
       - 'apps/app/**'
       - 'apps/app-frontend/**'
       - 'packages/**'
+      - 'scripts/**'
+      - 'turbo.jsonc'
+      - '.cargo/**'
+      - .nvmrc
+      - .npmrc
       - Cargo.toml
       - Cargo.lock
+      - package.json
       - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - rust-toolchain.toml
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -42,6 +52,56 @@ jobs:
         uses: actions/checkout@v5
         with:
           fetch-depth: 0
+
+      - name: Verify Windows build sources
+        shell: pwsh
+        run: |
+          $required = @(
+            'Cargo.toml',
+            'package.json',
+            '.nvmrc',
+            '.npmrc',
+            'pnpm-workspace.yaml',
+            'pnpm-lock.yaml',
+            'turbo.jsonc',
+            'rust-toolchain.toml',
+            '.cargo/config.toml',
+            'apps/app/package.json',
+            'apps/app/.cargo/config.toml',
+            'apps/app/Cargo.toml',
+            'apps/app/build.rs',
+            'apps/app/tauri.conf.json',
+            'apps/app/src/main.rs',
+            'apps/app/icons/icon.ico',
+            'apps/app/nsis/hooks.nsi',
+            'apps/app-frontend/package.json',
+            'apps/app-frontend/index.html',
+            'apps/app-frontend/vite.config.ts',
+            'apps/app-frontend/src/App.vue',
+            'scripts/run.mjs',
+            'scripts/coverage-i18n.ts',
+            'scripts/i18n-icu-contract.ts',
+            'packages/app-lib/build.rs',
+            'packages/app-lib/.env.prod',
+            'packages/app-lib/java/gradlew.bat',
+            'packages/app-lib/java/gradle/wrapper/gradle-wrapper.jar',
+            'packages/app-lib/java/gradle/wrapper/gradle-wrapper.properties',
+            'packages/app-lib/src/state/friends.rs',
+            'packages/app-lib/src/state/process.rs'
+          )
+          $missing = @($required | Where-Object { -not (Test-Path $_) })
+          if ($missing.Count -gt 0) {
+            $missing | ForEach-Object { Write-Host "::error::Missing required source: $_" }
+            exit 1
+          }
+          if (-not (Select-String -Path 'packages/app-lib/src/state/friends.rs' -SimpleMatch -Pattern 'use crate::state::TunnelSocket;' -Quiet)) {
+            Write-Host '::error::Expected TunnelSocket import is missing from friends.rs.'
+            exit 1
+          }
+          if (-not (Select-String -Path 'packages/app-lib/src/state/process.rs' -SimpleMatch -Pattern 'use crate::event::ProcessPayloadType;' -Quiet)) {
+            Write-Host '::error::Expected ProcessPayloadType import is missing from process.rs.'
+            exit 1
+          }
 
       - name: Setup Rust toolchain (1.95.0, MSVC)
         uses: dtolnay/rust-toolchain@stable
@@ -105,6 +165,8 @@ jobs:
 
       - name: Test native credential protection and database backup redaction
         if: github.event_name == 'pull_request'
+        env:
+          SQLX_OFFLINE: 'true'
         run: |
           cargo test --locked -p theseus --lib util::secret::tests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -117,6 +179,7 @@ jobs:
       - name: Build Minekube Launcher (NSIS installer)
         shell: bash
         env:
+          SQLX_OFFLINE: 'true'
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |

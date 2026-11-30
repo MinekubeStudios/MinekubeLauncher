@@ -1,7 +1,7 @@
+use std::env;
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{Command, exit};
-use std::{env, fs};
 
 fn main() {
     println!("cargo::rerun-if-changed=.env");
@@ -38,7 +38,7 @@ fn build_java_jars() {
         out_dir.join("java/libs").display()
     );
 
-    let gradle_path = fs::canonicalize(
+    let gradle_path = dunce::canonicalize(
         #[cfg(target_os = "windows")]
         "java\\gradlew.bat",
         #[cfg(not(target_os = "windows"))]
@@ -48,7 +48,20 @@ fn build_java_jars() {
 
     let mut build_dir_str = OsString::from("-Dorg.gradle.project.buildDir=");
     build_dir_str.push(out_dir.join("java"));
-    let exit_status = Command::new(gradle_path)
+
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        // Windows cannot launch a .bat file directly with CreateProcess.
+        // Run the Gradle wrapper through cmd.exe and `call` so its exit code
+        // is propagated back to Cargo.
+        let mut command = Command::new("cmd.exe");
+        command.args(["/D", "/C", "call"]).arg(gradle_path);
+        command
+    };
+    #[cfg(not(target_os = "windows"))]
+    let mut command = Command::new(gradle_path);
+
+    let exit_status = command
         .arg(build_dir_str)
         .arg("build")
         .arg("--no-daemon")
