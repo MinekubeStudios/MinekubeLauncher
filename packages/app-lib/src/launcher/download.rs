@@ -26,6 +26,7 @@ use daedalus::{
 use futures::prelude::*;
 use reqwest::Method;
 use std::{
+    collections::{HashMap, HashSet},
     future::Future,
     pin::Pin,
     sync::{
@@ -38,6 +39,20 @@ use tokio::sync::OnceCell;
 const MINECRAFT_DOWNLOAD_CONCURRENCY: usize = 8;
 
 const MINECRAFT_DOWNLOAD_PROGRESS_MIN_BYTES: u64 = 256 * 1024;
+
+struct AssetDownloadCell {
+    file: OnceCell<DownloadedFile>,
+    object_copy: OnceCell<()>,
+}
+
+impl AssetDownloadCell {
+    fn new() -> Self {
+        Self {
+            file: OnceCell::new(),
+            object_copy: OnceCell::new(),
+        }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct MinecraftDownloadProgress {
@@ -331,16 +346,49 @@ fn missing_log_config_bytes(
     }
 }
 
+fn unique_asset_download_bytes<'a>(
+    assets: impl IntoIterator<Item = &'a Asset>,
+) -> u64 {
+    let mut hashes = HashSet::new();
+    assets
+        .into_iter()
+        .filter_map(|asset| {
+            hashes
+                .insert(asset.hash.as_str())
+                .then_some(asset.size as u64)
+        })
+        .sum()
+}
+
+fn shared_asset_download_cells(
+    index: &AssetsIndex,
+) -> HashMap<String, Arc<AssetDownloadCell>> {
+    let mut hash_counts = HashMap::with_capacity(index.objects.len());
+    for asset in index.objects.values() {
+        *hash_counts.entry(asset.hash.as_str()).or_insert(0_usize) += 1;
+    }
+
+    hash_counts
+        .into_iter()
+        .filter_map(|(hash, count)| {
+            (count > 1).then(|| {
+                (
+                    hash.to_string(),
+                    Arc::new(AssetDownloadCell::new()),
+                )
+            })
+        })
+        .collect()
+}
+
 fn missing_asset_bytes(
     st: &State,
     with_legacy: bool,
     index: &AssetsIndex,
     force: bool,
 ) -> u64 {
-    index
-        .objects
-        .iter()
-        .filter_map(|(name, asset)| {
+    unique_asset_download_bytes(index.objects.iter().filter_map(
+        |(name, asset)| {
             let hash = &asset.hash;
             let object_path = st.directories.object_dir(hash);
             let legacy_path = st.directories.legacy_assets_dir().join(
@@ -351,10 +399,9 @@ fn missing_asset_bytes(
             let should_fetch_legacy =
                 (with_legacy && !legacy_path.exists()) || force;
 
-            (should_fetch_object || should_fetch_legacy)
-                .then_some(asset.size as u64)
-        })
-        .sum()
+            (should_fetch_object || should_fetch_legacy).then_some(asset)
+        },
+    ))
 }
 
 fn missing_library_bytes(
@@ -710,22 +757,30 @@ pub async fn download_assets(
 ) -> crate::Result<()> {
     tracing::debug!("Loading assets");
     let num_futs = index.objects.len();
-    let assets = stream::iter(index.objects.iter())
-        .map(Ok::<(&String, &Asset), crate::Error>);
+    let shared_download_cells = shared_asset_download_cells(index);
+    let assets = stream::iter(index.objects.iter()).map(|(name, asset)| {
+        let download_cell = shared_download_cells.get(&asset.hash).cloned();
+        Ok::<_, crate::Error>((name, asset, download_cell))
+    });
 
-    loading_try_for_each_concurrent(assets,
-			Some(MINECRAFT_DOWNLOAD_CONCURRENCY),
-            loading_bar,
-            loading_amount,
-            num_futs,
-            None,
-            |(name, asset)| {
-                let progress = progress.clone();
-                async move {
+    loading_try_for_each_concurrent(
+        assets,
+        Some(MINECRAFT_DOWNLOAD_CONCURRENCY),
+        loading_bar,
+        loading_amount,
+        num_futs,
+        None,
+        |(name, asset, shared_download_cell)| {
+            let progress = progress.clone();
+            async move {
+                let local_download_cell = AssetDownloadCell::new();
+                let download_cell = shared_download_cell
+                    .as_deref()
+                    .unwrap_or(&local_download_cell);
                 let hash = &asset.hash;
                 let resource_path = st.directories.object_dir(hash);
                 let legacy_resource_path = st.directories.legacy_assets_dir().join(
-                    name.replace('/', &String::from(std::path::MAIN_SEPARATOR))
+                    name.replace('/', &String::from(std::path::MAIN_SEPARATOR)),
                 );
                 let should_fetch_object = !resource_path.exists() || force;
                 let should_fetch_legacy =
@@ -740,11 +795,11 @@ pub async fn download_assets(
                     sub_hash = &hash[..2]
                 );
 
-				let fetch_cell = OnceCell::<DownloadedFile>::new();
                 tokio::try_join! {
                     async {
                         if should_fetch_object {
-                            let resource = fetch_cell
+                            let resource = download_cell
+                                .file
                                 .get_or_try_init(|| fetch_minecraft_file(
                                     st,
                                     &url,
@@ -757,14 +812,23 @@ pub async fn download_assets(
                                         .build(),
                                 ))
                                 .await?;
-                            resource.copy_to(&resource_path, &st.io_semaphore).await?;
+                            download_cell
+                                .object_copy
+                                .get_or_try_init(|| async {
+                                    resource
+                                        .copy_to(&resource_path, &st.io_semaphore)
+                                        .await?;
+                                    Ok::<_, crate::Error>(())
+                                })
+                                .await?;
                             tracing::trace!("Fetched asset with hash {hash}");
                         }
                         Ok::<_, crate::Error>(())
                     },
                     async {
                         if should_fetch_legacy {
-                            let resource = fetch_cell
+                            let resource = download_cell
+                                .file
                                 .get_or_try_init(|| fetch_minecraft_file(
                                     st,
                                     &url,
@@ -777,7 +841,9 @@ pub async fn download_assets(
                                         .build(),
                                 ))
                                 .await?;
-                            resource.copy_to(&legacy_resource_path, &st.io_semaphore).await?;
+                            resource
+                                .copy_to(&legacy_resource_path, &st.io_semaphore)
+                                .await?;
                             tracing::trace!("Fetched legacy asset with hash {hash}");
                         }
                         Ok::<_, crate::Error>(())
@@ -786,8 +852,10 @@ pub async fn download_assets(
 
                 tracing::trace!("Loaded asset with hash {hash}");
                 Ok(())
-                }
-            }).await?;
+            }
+        },
+    )
+    .await?;
     tracing::debug!("Done loading assets!");
     Ok(())
 }
@@ -1039,4 +1107,69 @@ pub async fn download_log_config(
 
     tracing::debug!("Log config {} loaded", log_download.id);
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duplicate_asset_hashes_share_download_state() {
+        let index = AssetsIndex {
+            objects: HashMap::from([
+                (
+                    "first/path".to_string(),
+                    Asset {
+                        hash: "shared-hash".to_string(),
+                        size: 12,
+                    },
+                ),
+                (
+                    "second/path".to_string(),
+                    Asset {
+                        hash: "shared-hash".to_string(),
+                        size: 12,
+                    },
+                ),
+                (
+                    "third/path".to_string(),
+                    Asset {
+                        hash: "other-hash".to_string(),
+                        size: 8,
+                    },
+                ),
+            ]),
+        };
+        let download_cells = shared_asset_download_cells(&index);
+        let first_hash = &index.objects["first/path"].hash;
+        let second_hash = &index.objects["second/path"].hash;
+        let unique_hash = &index.objects["third/path"].hash;
+
+        assert_eq!(download_cells.len(), 1);
+        assert!(Arc::ptr_eq(
+            &download_cells[first_hash],
+            &download_cells[second_hash],
+        ));
+        assert!(!download_cells.contains_key(unique_hash));
+    }
+
+    #[test]
+    fn duplicate_asset_hashes_are_counted_once_for_progress() {
+        let assets = [
+            Asset {
+                hash: "shared-hash".to_string(),
+                size: 12,
+            },
+            Asset {
+                hash: "shared-hash".to_string(),
+                size: 12,
+            },
+            Asset {
+                hash: "other-hash".to_string(),
+                size: 8,
+            },
+        ];
+
+        assert_eq!(unique_asset_download_bytes(assets.iter()), 20);
+    }
 }

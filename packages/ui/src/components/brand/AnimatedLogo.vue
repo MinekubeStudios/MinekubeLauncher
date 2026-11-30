@@ -38,4 +38,10 @@ import { MinekubeMark } from '@modrinth/assets'
 		transform: rotate(360deg);
 	}
 }
+
+@media (prefers-reduced-motion: reduce) {
+	.logo-spin {
+		animation: none;
+	}
+}
 </style>

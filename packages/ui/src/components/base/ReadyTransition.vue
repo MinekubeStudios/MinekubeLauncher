@@ -66,7 +66,7 @@ onBeforeUnmount(release)
 
 <template>
 	<template v-if="useShell">
-		<Transition name="ready-fade" mode="out-in" :duration="props.duration">
+		<Transition name="ready-fade" mode="out-in">
 			<div v-if="!resolvedPending" key="content" class="ready-transition-content">
 				<slot />
 			</div>
@@ -85,6 +85,13 @@ onBeforeUnmount(release)
 .ready-fade-enter-from,
 .ready-fade-leave-to {
 	opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ready-fade-enter-active,
+	.ready-fade-leave-active {
+		transition: none;
+	}
 }
 
 .ready-transition-content {
