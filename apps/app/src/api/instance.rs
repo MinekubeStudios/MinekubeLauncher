@@ -1339,6 +1339,7 @@ pub async fn instance_export_prism_zip(
         instance_id,
         export_location,
         clean,
+        false, // Keep the path chosen by the save dialog.
     )
     .await?;
     Ok(())
