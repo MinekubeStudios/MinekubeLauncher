@@ -61,9 +61,14 @@ fn build_java_jars() {
     #[cfg(not(target_os = "windows"))]
     let mut command = Command::new(gradle_path);
 
+    // The launcher only needs the shaded agent jar. Gradle's lifecycle `build`
+    // task also runs `check` (including Spotless formatting), which is not
+    // required to package the app and can block builds on formatting-only
+    // violations. Run the artifact task directly; Gradle checks remain
+    // available as separate tasks for development and CI.
     let exit_status = command
         .arg(build_dir_str)
-        .arg("build")
+        .arg("shadowJar")
         .arg("--no-daemon")
         .arg("--console=rich")
         .current_dir(dunce::canonicalize("java").unwrap())
